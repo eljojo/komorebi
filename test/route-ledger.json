@@ -1,0 +1,90 @@
+{
+  "groveTravel": [],
+  "litterRise": [],
+  "litterFall": [],
+  "shadowRise": [
+    "shrooms → look up"
+  ],
+  "shadowFall": [
+    "look up → projector"
+  ],
+  "seasonTravel": [
+    "park 1, from above → park fall",
+    "park fall → montebello",
+    "montebello → montebello, rain",
+    "park 2 → cherry blossom"
+  ],
+  "leafTravel": [
+    "projector → purple eye",
+    "purple eye → afternoon 7"
+  ],
+  "sceneFade": [
+    "park 1, under the trees → park1 inside2",
+    "montebello, rain → forest floor",
+    "forest floor → if i had you",
+    "if i had you3 → park 1, the scene",
+    "eclipse → the yellow tree",
+    "cherry blossom → dows lake",
+    "dows lake → glebe sunset",
+    "glebe sunset → yellow ginkgo",
+    "yellow ginkgo → park 1"
+  ],
+  "viewpoint": [],
+  "grove crossfade": [
+    "projector → morning 3",
+    "morning 3 → afternoon 7",
+    "afternoon 7 → projector",
+    "afternoon 7 → afternoon 6",
+    "afternoon 6 → afternoon 6b",
+    "afternoon 6b → afternoon 5",
+    "afternoon 4b → morning 1",
+    "morning 3 → morning 3b",
+    "morning 3b → memories",
+    "memories → bluuey",
+    "bluuey → shrooms",
+    "acid dreams → eclipse"
+  ],
+  "background fade": [
+    "park 1 → acid dreams",
+    "the void → park 2"
+  ],
+  "dissolve": [
+    "the yellow tree → canopy 1",
+    "canopy 1 → canopy 2",
+    "canopy 2 → canopy 3",
+    "canopy 3 → canopy 4",
+    "canopy 4 → curtain 1",
+    "curtain 2 → tent 1",
+    "tent 1 → the void"
+  ],
+  "season morph": [
+    "morning 1 → morning 2",
+    "projector red → rainbow orange",
+    "projector green (first night) → rainbow green 2",
+    "rainbow azure → rainbow ultraviolet"
+  ],
+  "density morph": [
+    "morning 2 → morning 3",
+    "rainbow orange → projector cherry green",
+    "projector cherry green → projector green (first night)",
+    "rainbow green 2 → rainbow spring green",
+    "rainbow spring green → rainbow cyan",
+    "rainbow ultraviolet → projector cherry",
+    "projector cherry → rainbow magenta"
+  ],
+  "grove morph": [
+    "prism → afternoon 4"
+  ],
+  "live morph": [
+    "park 1, the scene → park 1, under the trees",
+    "park1 inside2 → park 1, from above",
+    "if i had you → if i had you2",
+    "if i had you2 → if i had you3",
+    "afternoon 5 → afternoon 5b",
+    "afternoon 5b → prism",
+    "afternoon 4 → afternoon 4b",
+    "rainbow cyan → rainbow azure",
+    "rainbow magenta → projector red",
+    "curtain 1 → curtain 2"
+  ]
+}
