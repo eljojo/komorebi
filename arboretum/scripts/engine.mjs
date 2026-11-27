@@ -2,7 +2,7 @@
 // `node scripts/engine.mjs` (npm test, npm run typecheck and the dev mode run it first). Arboretum ships as part of
 // komorebi, so it always runs the engine beside it; nothing is pinned. Outputs, all gitignored:
 //   src/generated/engine.ts       the commit (HEAD), param types, the editor's slider ranges and select choices, legacy
-//                                 keys, look names, experimental look names
+//                                 and retired keys, look names, experimental look names
 //   src/generated/builtins.ts     DEFAULTS' values and every shipped look as the module holds it, so a look that is an
 //                                 unchanged built-in can be recognised and refused (builtinTwin in validate.ts)
 //   test/fixtures/looks.json      every shipped look, the validator's golden fixtures
@@ -29,7 +29,7 @@ const komorebi = (file) => import(pathToFileURL(join(KOMOREBI, file)).href);
 
 const tmp = mkdtempSync(join(tmpdir(), 'arboretum-engine-'));
 try {
-  const { DEFAULTS, LEGACY_KEYS, PARAMS } = await komorebi('engine/komorebi-params.js');
+  const { DEFAULTS, LEGACY_KEYS, PARAMS, RETIRED_KEYS } = await komorebi('engine/komorebi-params.js');
   const { PRESETS, EXPERIMENTAL, PLAYLISTS } = await komorebi('presets.js');
   const { PRESENTATION_PROFILES, FIDELITY_KEYS, PLAYBACK_KEYS } = await komorebi('engine/komorebi-session.js');
   // Every look name keeps every camera, and `all` keeps every fall tier. Built into tmp, so komorebi's dist/ is left alone.
@@ -94,6 +94,7 @@ try {
     'export const LEGACY_KEYS: Record<string, string> = {',
     ...Object.entries(LEGACY_KEYS).map(entry),
     '};',
+    `export const RETIRED_KEYS: readonly string[] = ${JSON.stringify(RETIRED_KEYS)};`,
     '',
     '// Every shipped look, so a `look:<name>` parent can be checked.',
     `export const LOOK_NAMES: string[] = ${JSON.stringify(Object.keys(PRESETS))};`,

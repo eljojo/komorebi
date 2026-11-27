@@ -356,7 +356,7 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
   // An upload landed: the preset is filed in the mirror at once, and the folder it was saved into takes it (a new preset in the
   // place of the item or at the end; a new version, the playlist already pointing at the preset).
   async function landed(p, res) {
-    setMirror(mirrorPut(getMirror(), { id: res.id, version: res.version, owner: res.owner ?? me, name: p.body.name, params: p.body.params, visibility: res.visibility ?? "private" }));
+    setMirror(mirrorPut(getMirror(), { id: res.id, version: res.version, owner: res.owner ?? me, name: p.body.name, params: res.params ?? p.body.params, visibility: res.visibility ?? "private" }));
     if (!p.into) return;
     if (p.kind === "version") cacheView(await api.playlist(p.into.playlist));
     else await writeItems(p.into.playlist, placeChange(p.into, res.id));

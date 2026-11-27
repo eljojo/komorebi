@@ -1,6 +1,6 @@
 // The upload guard (spec §5): what a preset may contain. Pure functions, no I/O.
 import { BUILTIN_LOOKS, DEFAULT_VALUES } from './generated/builtins';
-import { ANGLE_KEYS, ENGINE_COMMIT, INTEGER_KEYS, LEGACY_KEYS, PARAM_CHOICES, PARAM_RANGES, PARAM_TYPES, FIDELITY_KEYS, PLAYBACK_KEYS } from './generated/engine';
+import { ANGLE_KEYS, ENGINE_COMMIT, INTEGER_KEYS, LEGACY_KEYS, PARAM_CHOICES, PARAM_RANGES, PARAM_TYPES, FIDELITY_KEYS, PLAYBACK_KEYS, RETIRED_KEYS } from './generated/engine';
 
 export const MAX_PARAMS_BYTES = 16384;
 const MAX_STRING = 64;
@@ -88,7 +88,7 @@ export function validateParams(params: unknown): { ok: true } | ParamsRefusal {
     return { ok: false, reason: 'too_large', message: 'params is over 16 KB', keys: [] };
   }
 
-  const entries = Object.entries(params);
+  const entries = Object.entries(params).filter(([key]) => !RETIRED_KEYS.includes(key));
   const unknown = entries.filter(([k]) => typeOf(k) === undefined).map(([k]) => k);
   if (unknown.length) {
     return {

@@ -5,9 +5,9 @@ import { LIMITS } from '../config';
 import { type Db, connect } from '../db/client';
 import { presetVersions, presets, users } from '../db/schema';
 import { ApiError } from '../errors';
-import { LOOK_NAMES } from '../generated/engine';
+import { LOOK_NAMES, RETIRED_KEYS } from '../generated/engine';
 import { randomBase64Url } from '../random';
-import { duplicateKeys, rawMember } from '../rawjson';
+import { duplicateKeys, omitMembers, rawMember } from '../rawjson';
 import { MAX_PARAMS_BYTES, builtinTwin, validateMeta, validateParams } from '../validate';
 import { canSee } from './access';
 import { isVisibility, parseId, readJsonBody, visibilityChange } from './util';
@@ -107,6 +107,7 @@ async function versionFields(c: Ctx, db: Db, actor: Actor, body: Record<string, 
   } else {
     params = head.params;
   }
+  params = omitMembers(params, RETIRED_KEYS);
   // Komorebi already ships these; a copy would only be the same look under another name.
   const twin = builtinTwin(JSON.parse(params));
   if (twin !== null) throw new ApiError(422, `this is komorebi's built-in look "${twin}", unchanged; change something first`, { reason: 'builtin', keys: [] });
@@ -249,9 +250,20 @@ export function registerPresets(app: Hono<AppEnv>) {
     const d1 = c.env.DB;
     // Omitted fields follow the head at commit, rather than undoing a version appended after our read.
     const inherited = ['name', 'description', 'tags', 'params', 'komorebi_commit', 'parent'];
-    const supplied = (i: number) => i >= inherited.length || Object.hasOwn(body, inherited[i]);
-    const fieldsSql = [...inherited.map((column, i) => supplied(i) ? '?' : `h.${column}`), '?', '?'].join(', ');
-    const fieldsBinds = versionValues(fields, viaFor(actor, c.req.header('Referer') ?? null), now).filter((_, i) => supplied(i));
+    const fieldsBinds: ReturnType<typeof versionValues> = [];
+    const fieldsSql = versionValues(fields, viaFor(actor, c.req.header('Referer') ?? null), now).map((value, i) => {
+      const column = inherited[i];
+      if (!column || Object.hasOwn(body, column)) {
+        fieldsBinds.push(value);
+        return '?';
+      }
+      if (column === 'params' && fields.params !== row.head.params) {
+        // Clean the inherited text only if it is still the head's params at insert time.
+        fieldsBinds.push(row.head.params, fields.params);
+        return 'case when h.params = ? then ? else h.params end';
+      }
+      return `h.${column}`;
+    }).join(', ');
     const [append] = await d1.batch<{ id: number }>([
       d1
         .prepare(

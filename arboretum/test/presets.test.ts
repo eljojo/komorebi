@@ -580,6 +580,21 @@ describe('POST /api/presets/:id/versions', () => {
     expect(v2.json).toMatchObject({ n: 2, name: 'renamed', description: 'd2', tags: [], params: { tree_count: 9 } });
   });
 
+  it.each(['rename', 'edit'])('cleans retired flutter settings when saving an old preset (%s)', async (kind) => {
+    const s = await seeded();
+    const old = '{"flutter_onset":0.6,"tree_count" :  3.0,"flutter_spread":0.5,"eclipse":false,"flutter_window":2.4,"flutter_fade":0.5}';
+    await db.update(presetVersions).set({ params: old }).where(eq(presetVersions.presetId, s.id));
+    expect((await get(`/api/presets/${s.id}`, s.token)).json.params.flutter_onset).toBe(0.6);
+
+    const body = kind === 'rename' ? '{"name":"renamed"}' : `{"params":${old.replace('3.0', '4.50')}}`;
+    const saved = await call('POST', `/api/presets/${s.id}/versions`, { token: s.token, body });
+    expect(saved.status, saved.text).toBe(201);
+    const treeCount = kind === 'rename' ? '3.0' : '4.50';
+    expect(saved.json.params).toEqual({ tree_count: Number(treeCount), eclipse: false });
+    expect(await storedParams(s.id, 2)).toBe(`{"tree_count" :  ${treeCount},"eclipse":false}`);
+    expect(await storedParams(s.id, 1)).toBe(old);
+  });
+
   it('takes new params verbatim too, and validates them', async () => {
     const s = await seeded();
     const raw = '{ "tree_count": 4.50 }';

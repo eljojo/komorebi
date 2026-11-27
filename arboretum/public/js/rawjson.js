@@ -5,10 +5,10 @@
 // The caller has already run JSON.parse on `text`, so it is a valid object and this does not re-validate.
 // One copy serves both ends: the Worker cuts params out of a request body, and the pages cut them out of a paste.
 
-// Calls `visit(name, valueText)` for each top-level member of the object in `text`, in order, repeats included.
+// Visits each top-level member in order, repeats included, with its span from key through value.
 /**
  * @param {string} text
- * @param {(name: string, value: string) => void} visit
+ * @param {(name: string, value: string, start: number, end: number) => void} visit
  */
 function eachMember(text, visit) {
   let i = 0;
@@ -53,7 +53,7 @@ function eachMember(text, visit) {
     skipSpace();
     const valueStart = i;
     skipValue();
-    visit(name, text.slice(valueStart, i));
+    visit(name, text.slice(valueStart, i), keyStart, i);
     skipSpace();
     if (text[i] === ',') i++;
   }
@@ -85,4 +85,30 @@ export function duplicateKeys(text) {
   const repeated = new Set();
   eachMember(text, (name) => (seen.has(name) ? repeated.add(name) : seen.add(name)));
   return [...repeated];
+}
+
+// Remove members and their separating commas while keeping the rest of the sender's JSON text.
+/**
+ * @param {string} text
+ * @param {readonly string[]} keys
+ * @returns {string}
+ */
+export function omitMembers(text, keys) {
+  let from = 0, keptEnd, removedStart, lastEnd = 0;
+  let out = '';
+  eachMember(text, (name, _value, start, end) => {
+    lastEnd = end;
+    if (keys.includes(name)) {
+      removedStart ??= start;
+      return;
+    }
+    if (removedStart !== undefined) {
+      out += text.slice(from, removedStart);
+      from = start;
+      removedStart = undefined;
+    }
+    keptEnd = end;
+  });
+  if (removedStart === undefined) return out + text.slice(from);
+  return out + text.slice(from, keptEnd ?? removedStart) + text.slice(lastEnd);
 }
