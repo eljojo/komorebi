@@ -35,9 +35,11 @@ test('the grove gate accepts the authored pair and keeps unsupported grammars on
  expect(groveTravelEligible(a,b)).toBe(true);expect(groveTravelEligible(b,a)).toBe(true);
  for(const both of [{inner_leaves:0},{inner_leaves:.5},{edge_area:false}])expect(groveTravelEligible({...a,...both},{...b,...both}),JSON.stringify(both)).toBe(true);   // leaves on older wood and soft edges travel
  expect(groveTravelEligible({...a,inner_leaves:0},b)).toBe(true);   // inner leaves may differ: each leaf keeps its own place at each end
+ for(const [pa,pb] of [[{sun_cosine:1},{}],[{},{sun_cosine:1}],[{sun_cosine:1},{sun_cosine:1}]])expect(groveTravelEligible({...a,...pa},{...b,...pb}),JSON.stringify([pa,pb])).toBe(true);   // the cosine law may differ: the route blends exposure across it
+ expect(groveTravelEligible(a,PRESETS['park 1'])).toBe(true);   // so the carpet regrows into a canopy that keeps the law on
  for(const patch of [{seed:1},{branch_levels:2},{branch_children:2},{limb_count:3},{leader_strength:0},
   {tree_count:3},{leaf_variety:.5},{leaf_diffuse:.1},{edge_area:!a.edge_area},{sway_pitch:.3},
-  {sun_cosine:1},{sky_view:true},{receiver:1},{standing_scene:false},{faithful_canopy:false},{branch_tau:0},
+  {sky_view:true},{receiver:1},{standing_scene:false},{faithful_canopy:false},{branch_tau:0},
   {canopy_fill:.1},{litter:1},{leaf_drop:.1},{leaf_size_m:0},{tone_map:0},{foliage_density:100}]){
   expect(groveTravelEligible(a,{...b,...patch}),JSON.stringify(patch)).toBe(false);
  }

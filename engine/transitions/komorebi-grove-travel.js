@@ -4,6 +4,7 @@ import { leafClock, springing } from '../season/komorebi-season.js';
 import {flutterLevel, depthGate, leafFlutter, flutterH, flutterGust} from '../motion/komorebi-air.js';
 import {MORPH_KEYS,ANGLE_SET,DEFAULTS,CANOPY_MORPH_MAX} from '../komorebi-params.js';
 import {seasonCamera} from './komorebi-season-travel.js';
+import {beamExposure} from '../light/komorebi-light.js';
 import {litterLanding,litterAlbedo,litterAge} from '../season/komorebi-litter.js';
 import {VS_LEAF_TRAVEL,FS_LEAF_TRAVEL} from '../transport/komorebi-shaders.js';
 import {leafLayerOf,readFaith} from '../canopy/komorebi-grove.js';
@@ -25,7 +26,7 @@ export const groveTravelEligible=FEAT_LITTER?(a,b)=>{
  if(floor.layer_count!==3||canopy.layer_count!==4||floor.seed!==canopy.seed||floor.branch_levels!==canopy.branch_levels||floor.branch_children!==canopy.branch_children||floor.limb_count!==canopy.limb_count)return false;
  if(twigsPerTree(floor)!==twigsPerTree(canopy))return false;
  if((floor.leader_strength>0)!==(canopy.leader_strength>0)||floor.tone_map!==canopy.tone_map||floor.eclipse!==canopy.eclipse||floor.edge_area!==canopy.edge_area)return false;
- for(const p of[a,b])if(p.leaf_variety!==0||p.leaf_diffuse!==0||p.sway_pitch!==0||p.sun_cosine!==0||p.leaf_size_m<=0||p.branch_tau<=0||!Number.isInteger(p.tree_count)||p.tree_count<1)return false;
+ for(const p of[a,b])if(p.leaf_variety!==0||p.leaf_diffuse!==0||p.sway_pitch!==0||p.leaf_size_m<=0||p.branch_tau<=0||!Number.isInteger(p.tree_count)||p.tree_count<1)return false;
  if(floor.tree_count>5||canopy.tree_count>2||floor.tree_count<canopy.tree_count)return false;
  const na=Math.ceil(floor.leaves_per_cluster*floor.foliage_density),nb=Math.ceil(canopy.leaves_per_cluster*canopy.foliage_density);
  const count=floor.tree_count*twigsPerTree(floor)*na;
@@ -135,6 +136,7 @@ function createGroveRenderer(h,a,b,from,to,host){
   for(const key of MORPH_KEYS)p[key]=ANGLE_SET.has(key)?lerpAngle(nativeA[key],nativeB[key],w,key==='drift_phase'?TAU:360):lerp(nativeA[key],nativeB[key],w);
   if(iris)h.trans.irisOpacity=irisStep(iris,w,p);
   Object.assign(p,seasonCamera(nativeA,nativeB,w));p.canopy_extent_m=lerp(from.canopy_extent_m,to.canopy_extent_m,w);p.layer_count=3;p.litter=1;p.leaf_shape=from.leaf_shape;p.phenology=from.phenology;p.leaf_wetness=from.leaf_wetness;
+  p.exposure=beamExposure('floor',nativeA,nativeB,w,p);   // both ends stand on the floor (groveTravelEligible): the dapples move straight across the cosine law
   h.perf.auto=host.perf.auto;h.perf.quality=host.perf.quality;h.perf.sampleCount=host.perf.auto?host.faithfulSamples(maxSamples):maxSamples;p.sample_count=maxSamples;h.regenSource();
   const size=host.bakeRes(maxRes);if(res!==size){res=size;for(let i=0;i<2;i++){if(textures[i])gl.deleteTexture(textures[i]);textures[i]=h.makeLayerTexture(res);gl.bindFramebuffer(gl.FRAMEBUFFER,fbos[i]);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[i],0);}field.tex=textures[0];}
   layerCount.fill(0);const carpet=[];let minx=Infinity,miny=Infinity,maxx=-Infinity,maxy=-Infinity,minH=Infinity,maxH=-Infinity,pad=.2;
