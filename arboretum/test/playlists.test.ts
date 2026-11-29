@@ -384,8 +384,8 @@ describe('the items a viewer gets', () => {
     const p = await makePlaylist(o.token, { visibility: 'public', items: [{ preset_id: mine.id }, { preset_id: theirs.id }] });
     for (const viewer of [o.token, undefined]) {
       const items = (await get(`/api/playlists/${p.id}`, viewer)).json.items;
-      expect(items[0]).toMatchObject({ preset_id: mine.id, version: 1, owner: o.user.username });
-      expect(items[1]).toMatchObject({ preset_id: theirs.id, version: 2, owner: other.user.username });
+      expect(items[0]).toMatchObject({ preset_id: mine.id, version: 1, owner: o.user.username, visibility: 'public' });
+      expect(items[1]).toMatchObject({ preset_id: theirs.id, version: 2, owner: other.user.username, visibility: 'public' });
     }
   });
 

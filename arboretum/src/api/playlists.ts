@@ -59,7 +59,7 @@ function summary(row: PlaylistRow, viewer: Actor | null) {
 // The playlist with the items as this viewer may see them (spec §4.2). Other people simply get fewer items. The
 // owner gets the unavailable ones too, in their places and with nothing but their times, so the list they edit
 // is whole and saving it does not drop an item that may come back; they are also told how many.
-type PlayableItem = { preset_id: number; version: number; owner: string; name: string; dwell_s: number; crossfade_s: number; style: Style; params: unknown };
+type PlayableItem = { preset_id: number; version: number; owner: string; name: string; dwell_s: number; crossfade_s: number; style: Style; visibility?: 'public'; params: unknown };
 type UnavailableItem = { preset_id: number; dwell_s: number; crossfade_s: number; style: Style; unavailable: true };
 
 export async function playlistView(db: Db, row: PlaylistRow, viewer: Actor | null) {
@@ -71,7 +71,8 @@ export async function playlistView(db: Db, row: PlaylistRow, viewer: Actor | nul
     ...summary(row, viewer),
     items: all.flatMap((i): (PlayableItem | UnavailableItem)[] => {
       if (available(i)) {
-        return [{ preset_id: i.preset.id, version: i.head.n, owner: i.presetOwner, name: i.head.name, dwell_s: i.item.dwellS, crossfade_s: i.item.crossfadeS, style: i.item.style, params: JSON.parse(i.head.params) }];
+        return [{ preset_id: i.preset.id, version: i.head.n, owner: i.presetOwner, name: i.head.name, dwell_s: i.item.dwellS, crossfade_s: i.item.crossfadeS, style: i.item.style,
+          ...(i.preset.visibility === 'public' && { visibility: 'public' }), params: JSON.parse(i.head.params) }];
       }
       return isOwner ? [{ preset_id: i.preset.id, dwell_s: i.item.dwellS, crossfade_s: i.item.crossfadeS, style: i.item.style, unavailable: true }] : [];
     }),

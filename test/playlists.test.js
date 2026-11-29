@@ -1,6 +1,6 @@
 // Tests for playlists.js — the pure playlist model; the storage under it is arboretum.js (arboretum-storage.test.js). Run: `bun test playlists.test.js`.
 import { test, expect, beforeEach } from "bun:test";
-import { LOCAL_NAME, detect, parseHash, entries, resolve, step, builtinTwin,
+import { LOCAL_NAME, detect, parseHash, lookHash, applyLookPatch, entries, resolve, step, builtinTwin,
   cachePlaylist, dropPlaylist, savePreset, onSaved, onDeleted,
   uploadPlan, itemsAfter, itemTarget, playlists, plays, timing, starValue, starName, entryName,
   fromEntry, onlineId, STORY, shipLists, stepOn, walk, placeChange, sameLook, lookChanges, lookState, playlistChips,
@@ -103,11 +103,66 @@ test("parseHash reads a playlist link, with and without a share token", () => {
   expect(parseHash("#arboretum-playlist=7&k=tok")).toStrictEqual({ playlist: { id: 7, k: "tok" } });
 });
 
+test("existing JSON patch links still open", () => {
+  const patch = { cloud_thickness: 0.42 };
+  const encoded = encodeURIComponent(JSON.stringify(patch));
+  expect(parseHash(`#look=morning%203&list=shadows&p=${encoded}`)).toEqual({ builtin: { list: "ship:shadows", value: "morning 3" }, patch });
+  expect(parseHash(`#arboretum=12@2&k=tok&p=${encoded}`)).toEqual({ preset: { id: 12, n: 2, k: "tok" }, patch });
+  expect(parseHash(`#params=${encoded}`)).toEqual({ snapshot: true, patch });
+});
+
 test("parseHash is null for anything else", () => {
   for (const h of ["", "#", "#foo", "#arboretum", "#arboretum=", "#arboretum=abc", "#arboretum=0", "#arboretum=-3",
     "#arboretum=12@", "#arboretum=12@x", "#arboretum=12@0", "#arboretum=1.5", "#arboretum=12&k=", "#arboretum=12&k=a b",
     "#arboretum-playlist=", "#arboretum-playlist=x", "#arboretum-playlist=7@2", "#xarboretum=12", undefined, null])
     expect(parseHash(h)).toBeNull();
+});
+
+test("built-in links keep the playlist and carry only changed look parameters", () => {
+  const base = resolve(EMPTY, {}, "ship:shadows", "morning 3");
+  expect(lookHash(EMPTY, {}, "ship:shadows", "morning 3", base)).toBe("#shadows/morning-3");
+  expect(lookHash(EMPTY, {}, "ship:shadows", "morning 3", { ...base, cloud_thickness: 0.42 })).toBe("#shadows/morning-3?cloud=0.42");
+  const live = { ...base, cloud_thickness: 0.12345, show_source: true };
+  delete live.sample_count;
+  const link = parseHash(lookHash(EMPTY, {}, "ship:shadows", "morning 3", live));
+  const patch = { cloud_thickness: 0.12345, ...(base.sample_count === undefined ? {} : { sample_count: null }) };
+  expect(link).toEqual({ builtin: { list: "ship:shadows", value: "morning 3" }, patch });
+  const loaded = applyLookPatch(base, link.patch);
+  expect(loaded.sample_count).toBeUndefined();
+  expect(loaded.cloud_thickness).toBe(0.12345);
+  expect(loaded.show_source).toBe(base.show_source);
+});
+
+test("every shipped look round-trips in its own playlist", () => {
+  for (const { value: list } of shipLists()) {
+    for (const { value } of entries(EMPTY, {}, list)) {
+      const base = resolve(EMPTY, {}, list, value);
+      expect(parseHash(lookHash(EMPTY, {}, list, value, base))).toEqual({ builtin: { list, value } });
+    }
+  }
+  expect(parseHash("#story/park-1-under-the-trees")).toEqual({ builtin: { list: STORY, value: "park 1, under the trees" } });
+});
+
+test("public cloud looks link to their exact version and private ones do not disclose a reference", () => {
+  const base = { exposure: 2.5 };
+  const pub = cachePlaylist(EMPTY, apiList({ items: [{ ...apiItem(12, "public", base), version: 3, visibility: "public" }] }));
+  expect(lookHash(pub, {}, "arb:7", "0", base)).toBe("#arboretum/12@3");
+  expect(parseHash(lookHash(pub, {}, "arb:7", "0", { ...base, exposure: 2 }))).toEqual({ preset: { id: 12, n: 3 }, patch: { exposure: 2 } });
+  const pri = cachePlaylist(EMPTY, apiList({ items: [{ ...apiItem(12, "private", base), visibility: "private" }] }));
+  expect(lookHash(pri, {}, "arb:7", "0", base)).toBe("");
+  const hash = lookHash(EMPTY, { "my look": base }, "local", "my look", { ...base, leaf_shape: "maple", eclipse: true });
+  expect(hash).toBe("#custom?eclipse=true&leaf_shape=maple&exposure=2.5");
+  expect(parseHash(hash)).toEqual({ snapshot: true, patch: { exposure: 2.5, leaf_shape: "maple", eclipse: true } });
+});
+
+test("look links reject malformed patches and round-trip session inheritance", () => {
+  for (const patch of [{ sample_count: -2 }, { tree_count: 1e10 }, { cloud_thickness: "0.7" }, { exposure: null }, JSON.parse('{"__proto__":{}}'), []]) {
+    expect(parseHash(`#params=${encodeURIComponent(JSON.stringify(patch))}`)).toBeNull();
+  }
+  for (const hash of ["#shadows/unknown", "#shadows/morning-3?cloud=", "#shadows/morning-3?cloud=true", "#custom?tree_count=1e10", "#custom?__proto__=null"])
+    expect(parseHash(hash)).toBeNull();
+  expect(parseHash("#shadows/morning-3?sample_count=null")).toEqual({ builtin: { list: "ship:shadows", value: "morning 3" }, patch: { sample_count: null } });
+  expect(applyLookPatch({ sample_count: 28, cloud_thickness: 0.1 }, { sample_count: null })).toEqual({ cloud_thickness: 0.1 });
 });
 
 // ---- the list a playlist shows and steps ------------------------------------------

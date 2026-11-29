@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../embed-build.mjs";
 import { api } from "../editor/arboretum-api.js";
-import { getStored, getMirror, MIRROR_KEY, mount, setMirror, setState, setStored } from "../editor/arboretum.js";
+import { getStored, getState, getMirror, MIRROR_KEY, mount, setMirror, setState, setStored } from "../editor/arboretum.js";
 import { emptyMirror, enqueue, parseHash, starValue } from "../editor/playlists.js";
 import * as model from "../editor/playlists.js";
 
@@ -77,6 +77,15 @@ async function session(fetchImpl, extra = {}) {
 test("ready resolves to the origin detect named, which the page reads to show its arboretum links", async () => {
   const s = await session(async () => { throw new TypeError("Failed to fetch"); });
   expect(s.origin).toBe("https://komorebi.eljojo.net");
+});
+
+test("browsing a cloud playlist refreshes its presets without activating it", async () => {
+  const activated = [];
+  const s = await session(async () => json({ id: 7, name: "another list", owner: "ana", items: [playlistItem(2)] }),
+    { activate: (list) => activated.push(list) });
+  expect(await s.a.refreshList("arb:7")).toBe(true);
+  expect(s.a.view().playlists[7].items[0].preset_id).toBe(2);
+  expect(activated).toEqual([]);
 });
 
 test("a different account cannot upload the previous account's waiting saves", async () => {
@@ -190,10 +199,10 @@ test("the editor keeps the selected preset across a mirror reorder, so saving up
   const settings = { selected: {} };
   const source = readFileSync("editor/editor.js", "utf8");
   const body = source.slice(source.indexOf("function refreshPresetSelect("), source.indexOf("function syncPlaylistUI("));
-  const refresh = new Function("presetSel", "presetSelects", "listEntries", "document", "settings", "activeList", "stateNow", "selectionAfter", "saveSettings", "syncPlayPreset", "syncPlaylistUI", "arb",
+  const refresh = new Function("presetSel", "presetSelects", "listEntries", "document", "settings", "activeList", "stateNow", "selectionAfter", "saveSettings", "syncPlayPreset", "syncPlaylistUI", "syncLookURL", "arb",
     `let listedState=null, listedActive=null; ${body}; return refreshPresetSelect;`)(
     select, [select], () => model.entries(state, {}, "arb:unc"), { createElement: () => ({}) },
-    settings, () => "arb:unc", () => state, model.selectionAfter, () => {}, () => {}, () => {});
+    settings, () => "arb:unc", () => state, model.selectionAfter, () => {}, () => {}, () => {}, () => {});
   refresh("0");
   state = model.viewState({ origin: {}, playlists: {} }, model.mirrorSync(m, [two, one], {}, [], [], 1), "alice");
   refresh();
@@ -527,7 +536,7 @@ function welcomeGate(hash, opened) {
     applyParams: (p) => loaded.push(p), resolveEntry: (value) => ({ value }), getPreset: () => ({}), DEFAULT_PRESET: "default",
     settings: {}, saveSettings() {}, landing: () => "default", showHint: (s) => hints.push(s),
     endTween() {}, refreshPresetSelect() {}, syncAllControls() {}, slideInPanel() {}, stripWake() {}, player: { start() {} }, coarse: false,
-    parseHash, mount: () => ({ open: () => opened, ready: Promise.resolve(null) }), params: {}, presetRows: {}, sessionPanel: { account: {} }, activeList: () => "local", idles: () => false,
+    parseHash, applyLookPatch: model.applyLookPatch, lookURLReady: false, mount: () => ({ open: () => opened, ready: Promise.resolve(null) }), params: {}, presetRows: {}, sessionPanel: { account: {} }, activeList: () => "local", idles: () => false,
     presetSel: { value: "" }, resumeAt() {}, setActive() {}, showCloud() {}, saveStar() {}, dev: { classList: { contains: () => true } }, syncPlaylistUI() {},
   };
   const source = readFileSync("editor/editor.js", "utf8");
@@ -547,6 +556,15 @@ test("a preset permalink skips feel and loads the requested look without the wel
   await settleGate();
   expect(gate.loaded).toEqual([{ value: "requested" }]);
   expect(gate.transitions).toEqual([]);
+});
+
+test("a customized link applies its patch over the linked preset and a snapshot uses defaults", () => {
+  const builtIn = welcomeGate("#shadows/morning-3?cloud=0.42");
+  expect(builtIn.loaded).toEqual([{ value: "morning 3", cloud_thickness: 0.42 }]);
+  expect(builtIn.transitions).toEqual([]);
+  const snapshot = welcomeGate("#custom?cloud=0.42");
+  expect(snapshot.loaded).toEqual([{ cloud_thickness: 0.42 }]);
+  expect(snapshot.transitions).toEqual([]);
 });
 
 test("ordinary visits and playlist links still wait for feel", async () => {
@@ -589,6 +607,7 @@ test("opening a link on any origin is one GET to arboretum, credentials omitted,
   expect(f.calls[0].init.credentials).toBe("omit");
   expect(out).toEqual({ value: starValue("dusk") });
   expect(getStored()).toEqual({ dusk: { exposure: 2 } });
+  expect(getState().origin.dusk.visibility).toBe("public");
 });
 
 test("a link the browser blocks is a quiet failure: the reason, no ★, nothing thrown", async () => {

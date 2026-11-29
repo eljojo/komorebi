@@ -2,7 +2,7 @@ import { create, DEG, PARAMS, DEFAULTS, CAMERAS, cameraFor, FIDELITY_KEYS, resol
 import { mountSettings } from './editor-settings.js';
 import { PRIORITY, TREE_SPECIES } from '../presets.js';
 import { mount, getStored, getPreset, getState } from './arboretum.js';
-import { entries, resolve, step, stepOn, starValue, starName, entryName, lookState, lookChanges, LOOK_KEYS, playlists, plays, timing, parseHash, makePlayer, selectionAfter, styleOf, STORY } from './playlists.js';
+import { entries, resolve, step, stepOn, starValue, starName, entryName, lookState, lookChanges, LOOK_KEYS, playlists, plays, timing, parseHash, lookHash, applyLookPatch, makePlayer, selectionAfter, styleOf, STORY } from './playlists.js';
 import { MACROS, createBus, macroParams, macroUsable, macroValue, tweenGateStep } from '../macros.js';
 import { makeLeafPreview } from './leaf-preview.js';
 import { makeTreePane } from './tree-pane.js';
@@ -83,7 +83,12 @@ function applyParams(obj){ endTween(); tryFrameCancel(); eng.setParams(obj); syn
 // The chip under the look select (lookChip, built with the presets UI) says "● edited" once the live params leave the entry's, so it is
 // looked at again after each edit: at most every 200 ms, the last edit always read.
 let lookChip=null, chipTimer=0;
-function chipSoon(){ if(!chipTimer) chipTimer=setTimeout(()=>{ chipTimer=0; refreshChip(); }, 200); }
+let lookURLReady=false, lookURLTimer=0;
+function chipSoon(){
+  if(!chipTimer) chipTimer=setTimeout(()=>{ chipTimer=0; refreshChip(); }, 200);
+  clearTimeout(lookURLTimer);
+  lookURLTimer=setTimeout(syncLookURL, 300);
+}
 let adv=null;                    // the sidebar's advanced depth (advanced.js), made with the sidebar
 let homeLook=null, homeStale=true;   // the saved look it measures changes from (savedLook), read again after a load or a save
 let midi=null;                   // the MIDImix prototype (midi.js), mounted once everything it borrows exists
@@ -416,7 +421,7 @@ function panelInherit(key, scope){ stopPlay(); eng.setLookRequest(key,undefined,
 function speciesWrite(name){                       // TREE_SPECIES: the chosen shape bundle over the current look (shape ⟂ scene), the label stamped, rebuilt
   const b=TREE_SPECIES[name]; stopPlay();
   if(b) applyParams(Object.assign({}, eng.captureLook(), b, { tree_species:name }));   // bundle over the live params, keep the scene
-  else params.tree_species='';
+  else { params.tree_species=''; chipSoon(); }
   syncControl('tree_species');
 }
 
@@ -762,25 +767,58 @@ function syncStoryLines(){
   if(coarse) fillLookName();
 }
 function openStories(){
+  if(storiesEl.open) return;
   storiesEl.innerHTML='';
   const h=document.createElement('h2'); h.textContent='stories';
   const done=mkBtn('done',()=>storiesEl.close()); done.className='done';
   storiesEl.append(h, done);
   const active=activeList();
+  let expanded, items;
   for(const l of listChoicesNow()){
     const here=l.value===active;
-    const b=mkBtn(l.label,()=>{ if(here) return; storiesEl.close(); if(arb) arb.activate(l.value, { first:true }); else setActive(l.value, { first:true }); });   // a story picked here opens at its beginning
+    const b=mkBtn(l.label,()=>{
+      items?.remove();
+      expanded?.setAttribute('aria-expanded','false');
+      if(expanded===b){ expanded=null; return; }
+      expanded=b;
+      b.setAttribute('aria-expanded','true');
+      const ol=document.createElement('ol'); ol.className='story-looks';
+      items=ol;
+      b.after(ol);
+      const status=(message)=>{
+        const li=document.createElement('li'); li.textContent=message;
+        ol.replaceChildren(li);
+      };
+      const show=(available)=>{
+        if(!ol.isConnected) return;
+        ol.removeAttribute('aria-busy');
+        const state=stateNow(), stored=getStored();
+        const list=entries(state, stored, l.value, !!arb?.signedIn());
+        if(!available || !list.length){ status(available ? 'no presets' : 'could not load presets'); return; }
+        ol.replaceChildren();
+        for(const e of list){
+          const li=document.createElement('li');
+          const lb=mkBtn(e.label,()=>{
+            const value=selectionAfter(state, stateNow(), l.value, e.value, arb?.landings());
+            if(!value) { show(true); return; }
+            storiesEl.close();
+            if(l.value!==activeList()) setActive(l.value, value);
+            else if(value!==presetSel.value) goTo(value);
+          });
+          if(l.value===activeList() && e.value===presetSel.value) lb.className='on';
+          li.appendChild(lb); ol.appendChild(li);
+        }
+      };
+      if(l.value!==activeList() && arb?.online() && /^arb:\d+$/.test(l.value)){
+        ol.setAttribute('aria-busy','true');
+        status('loading presets…');
+        arb.refreshList(l.value).then(show);
+      } else show(true);
+    });
     b.className=`story${here?' on':''}`; b.dataset.list=l.value;
+    b.setAttribute('aria-expanded','false');
     storiesEl.appendChild(b);
-    if(!here) continue;
-    const ol=document.createElement('ol'); ol.className='story-looks';
-    for(const e of listEntries()){
-      const li=document.createElement('li');
-      const lb=mkBtn(e.label,()=>{ storiesEl.close(); if(e.value!==presetSel.value) goTo(e.value); });
-      if(e.value===presetSel.value) lb.className='on';
-      li.appendChild(lb); ol.appendChild(li);
-    }
-    storiesEl.appendChild(ol);
+    if(here) b.click();
   }
   if(arb?.info().offline){ const p=document.createElement('p'); p.className='offline'; p.textContent='offline: these are the copies kept here'; storiesEl.appendChild(p); }   // arboretum could not be reached
   storiesEl.showModal();
@@ -1435,7 +1473,12 @@ function resumeAt(){
 // welcome's own look). A first visit, or a look that is gone, lands on the list's first: a first visit on the story's beginning.
 function landing(){ return resumeAt(); }
 let listedState=null, listedActive=null;
-function refreshPresetSelect(selected){
+function syncLookURL(target){
+  if(!lookURLReady || (eng.trans.active && target===undefined)) return;
+  const hash=lookHash(stateNow(), getStored(), activeList(), presetSel.value, target ?? eng.captureLook());
+  if(hash!==location.hash) history.replaceState(history.state, '', location.pathname+location.search+hash);
+}
+function refreshPresetSelect(selected, target){
   const active=activeList(), state=stateNow();
   let keep=selected ?? presetSel.value;
   if(selected===undefined && listedState)
@@ -1450,6 +1493,7 @@ function refreshPresetSelect(selected){
   if(keep && settings.selected[activeList()]!==keep){ settings.selected[activeList()]=keep; saveSettings(); }
   syncPlayPreset();                                             // the stepper labels mirror the name
   syncPlaylistUI();
+  if(presetSel.value) syncLookURL(target);
 }
 // a list is picked from the stories; the docked panel's playlist row holds + (signed in to arboretum) and ✎ (a playlist of yours),
 // there only while one is
@@ -1494,6 +1538,7 @@ function refreshChip(){
 // While playing, a look's dwell starts when it has arrived (onEnd), and nothing waits while it fades in; a step by hand
 // is the same, so it restarts the dwell.
 function goTo(value){
+  const target=resolveEntry(value);
   applySession();
   const t=timing(stateNow(), activeList(), value);
   // The fade set by hand holds on the list it was set on; elsewhere a list's own crossfade is used, and the fade shows it.
@@ -1502,9 +1547,9 @@ function goTo(value){
   endTween();
   tryFrameCancel();
   player.leaving();
-  eng.transitionTo(resolveEntry(value), { duration: t && transSet===null ? t.crossfade_s : transDur, style: t ? t.style : 'morph', camera: cameraWalk,
+  eng.transitionTo(target, { duration: t && transSet===null ? t.crossfade_s : transDur, style: t ? t.style : 'morph', camera: cameraWalk,
     onEnd:()=>{ endTween(); refreshPresetSelect(value); syncAllControls(); player.arrived(value); } });   // morph from the current live look to the target
-  refreshPresetSelect(value);                                               // reflect target in the dropdown = next step's origin
+  refreshPresetSelect(value, target);                                        // reflect target in the dropdown and URL while it arrives
 }
 function loadEntry(value){                          // the dropdown: an instant load
   const p=resolveEntry(value);
@@ -1512,11 +1557,10 @@ function loadEntry(value){                          // the dropdown: an instant 
   refreshPresetSelect(value);
   player.arrived(value);                            // an instant load has arrived at once
 }
-// `first`: open the list at its first look, not where you were last in it
-function setActive(list, { first=false }={}){
+function setActive(list, selected){
   if(list===activeList()) return;
   settings.playlist=list; saveSettings(); player.stop();
-  const value=first ? listEntries()[0]?.value : resumeAt();
+  const value=selected ?? resumeAt();
   if(value===undefined) refreshPresetSelect('');
   else goTo(value);
 }
@@ -2003,8 +2047,9 @@ function showLookName(){
 // change all keep it current — so the arrows always step from the look the dropdown shows. ----
 function stepPreset(dir){
   const next=stepOn(stateNow(), getStored(), activeList(), presetSel.value, dir, !!arb?.signedIn(), listChoicesNow());   // past a list's end, on into the next list of the walk
-  if(next.active!==activeList()){ settings.playlist=next.active; saveSettings(); }   // playing, it keeps playing, round the list it stepped into
-  if(next.value!==undefined && next.value!==presetSel.value) goTo(next.value);   // at either end of the walk the look stays
+  const changedList=next.active!==activeList();
+  if(changedList){ settings.playlist=next.active; saveSettings(); }   // playing, it keeps playing, round the list it stepped into
+  if(next.value!==undefined && (changedList || next.value!==presetSel.value)) goTo(next.value);   // at either end of the walk the look stays
 }
 // Play's step: the active list's next look, round to its first after its last; play never leaves its list
 function playStep(){
@@ -2235,21 +2280,22 @@ remote = mountRemote({
     if(settings.workspace) setWorkspace(true);       // the workspace a reload left on
     if(coarse && !settings.sawTouchHint){ settings.sawTouchHint=true; saveSettings(); showHint(); }   // the touch legend, once ever
   }
-  // `opened` is what arboretum.js made of the link: { value } (a ★ in your looks) | { list, value, play } | { failed } | null (no link, or arboretum is off)
+  // A preset link lands at its list and value, an arboretum playlist can also request play, and a snapshot needs no entry.
   function land(opened){
+    lookURLReady=true;
     if(devKept){ applyParams(devKept.look); refreshPresetSelect(devKept.value); syncAllControls(); arrive(); return; }   // a live reload's kept look (dev-server.js), on the entry it was on
     let at, playOnce=false;
     if(opened?.failed) showHint(`arboretum: ${opened.failed}`);    // a first-run visitor is in zen and would see nothing else; the look is the usual landing
     else if(opened){
       settings.playlist=opened.list ?? 'local'; saveSettings();
       at=opened.value; playOnce=!!opened.play;
-      history.replaceState(null, '', location.pathname+location.search);   // a reload must not import again (an @n link would re-pin every time)
     }
-    const target=at ?? landing();
+    const target=link?.snapshot ? '' : at ?? landing();
+    const base=link?.snapshot ? {} : resolveEntry(target) ?? getPreset(DEFAULT_PRESET);
     let settled=false;
     const landed=()=>{ refreshPresetSelect(target); syncAllControls(); if(playOnce){ playOnce=false; player.start(target); } };   // the first look has no fade in: its dwell starts here
-    if(link?.preset){ applyParams(resolveEntry(target) ?? getPreset(DEFAULT_PRESET)); landed(); arrive(); return; }
-    eng.transitionTo(resolveEntry(target) ?? getPreset(DEFAULT_PRESET), { duration:4,           // memories → editor default (spec/model/transitions.md)
+    if(permalink){ applyParams(applyLookPatch(base, opened?.failed ? null : link.patch)); landed(); arrive(); return; }
+    eng.transitionTo(base, { duration:4,           // memories → editor default (spec/model/transitions.md)
       onEnd:()=>{ settled=true; endTween(); landed(); setTimeout(arrive,300); } });
     setTimeout(()=>{ if(!settled) landed(); arrive(); }, 5500);  // fallback if onEnd never fires
   }
@@ -2337,10 +2383,10 @@ remote = mountRemote({
     document.body.classList.remove('intro');        // un-dim the canvas to full strength
     welcome.classList.add('out');                   // dissolve the intro text
     if(aboutView){ const v=aboutView; v.classList.add('out'); setTimeout(()=>v.remove(), 1000); aboutView=null; }   // ...and the about column, if it is what is showing
-    if(link?.preset || devKept) welcome.style.display='none';
+    if(permalink || devKept) welcome.style.display='none';
     else setTimeout(()=>{ welcome.style.display='none'; }, 1000);
     endTween();
-    if(!link || devKept){ land(null); return; }
+    if(!linkReady || devKept){ land(link?.builtin ?? null); return; }
     Promise.race([linkReady, new Promise((ok)=>setTimeout(()=>ok({ failed:'no answer in time' }), 5000))])
       .catch((e)=>{ console.error(e); return null; }).then(land);
   });
@@ -2351,6 +2397,7 @@ remote = mountRemote({
 // `detect` names its origin (komorebi.eljojo.net, or arboretum's own dev server) does it add the session: sign-in, the cloud
 // playlists and the controls for them. ----
 const link = parseHash(location.hash);
+const permalink = link?.preset || link?.builtin || link?.snapshot;
 const devKept = globalThis.__komorebiDev?.kept ?? null;   // the look a live reload kept (dev-server.js); null anywhere but its dev server
 // What the editor lends arboretum.js, and nothing else of itself.
 const arbHost = {
@@ -2369,8 +2416,8 @@ arb = mount(arbHost);
 arb.ready.then((origin)=>{ if(origin) document.getElementById('arbLink').hidden=false; });   // the welcome's "arboretum" link shows only where arboretum is served
 syncPlaylistUI();
 // A link is opened as soon as arboretum is up; `linkReady` is what the welcome gate waits on (null without a link).
-const linkReady = link ? arb.open(link) : null;
-if(link?.preset || devKept) document.getElementById('feel').click();   // a kept look skips the welcome, as a permalink does
+const linkReady = link?.preset || link?.playlist ? arb.open(link) : null;
+if(permalink || devKept) document.getElementById('feel').click();   // a kept look skips the welcome, as a permalink does
 // `/#feel` ("open komorebi" on arboretum's pages) is the welcome's own feel, pressed for you: the same arrival, without the intro text.
 else if(location.hash==='#feel'){ history.replaceState(null, '', location.pathname+location.search); document.getElementById('feel').click(); }
 // The dev server's bridge (dev-server.js): a tool outside the browser reads and sets this tab's look and sees its frame. Only that

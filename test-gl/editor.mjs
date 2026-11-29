@@ -105,15 +105,25 @@ const ANSWERER = () => {
 };
 await page.addInitScript(ANSWERER);
 // THE LISTS, through the stories dialog (the story line opens it): their names (and "offline" when arboretum cannot be reached),
-// the one you are in, and a pick by its value or its name. The dialog is closed again unless the pick closed it.
+// the one you are in, and a pick of the first preset in a playlist named by value or label.
 const LISTS = {
   opts: (pg) => pg.evaluate(() => { document.querySelector('.storyline').click(); const d = document.querySelector('dialog.stories');
     const o = [...d.querySelectorAll('.story')].map((b) => b.textContent); if (d.querySelector('.offline')) o.push('offline'); d.close(); return o; }),
   value: (pg) => pg.evaluate(() => { document.querySelector('.storyline').click(); const d = document.querySelector('dialog.stories');
     const v = d.querySelector('.story.on')?.dataset.list ?? ''; d.close(); return v; }),
-  pick: (pg, v, by = 'list') => pg.evaluate(([x, k]) => { document.querySelector('.storyline').click(); const d = document.querySelector('dialog.stories');
-    const b = [...d.querySelectorAll('.story')].find((q) => (k === 'list' ? q.dataset.list : q.textContent) === x);
-    if (b && !b.classList.contains('on')) b.click(); else d.close(); return !!b; }, [v, by]),
+  pick: async (pg, v, by = 'list') => {
+    const browse = await pg.evaluate(([x, k]) => { document.querySelector('.storyline').click(); const d = document.querySelector('dialog.stories');
+      const b = [...d.querySelectorAll('.story')].find((q) => (k === 'list' ? q.dataset.list : q.textContent) === x);
+      if (b && !b.classList.contains('on')) { b.click(); return true; }
+      d.close(); return false;
+    }, [v, by]);
+    if (!browse) return;
+    await pg.waitForSelector('dialog.stories .story-looks:not([aria-busy])');
+    await pg.$eval('dialog.stories .story-looks', (ol) => {
+      const first = ol.querySelector('button');
+      if (first) first.click(); else ol.closest('dialog').close();
+    });
+  },
 };
 // what `act` asked, answered with `reply`
 const askedBy = async (pg, reply, act) => {
@@ -1197,7 +1207,7 @@ try {
   await page.evaluate(() => { for (const n of ['Season', 'Lab']) [...document.querySelectorAll('#dev summary.sec')].find((q) => q.textContent === n).click(); });   // Season closes, Lab opens
   await page.waitForFunction(() => { const o = JSON.parse(localStorage.getItem('komorebi.editor')).open ?? {}; return o.Season === false && o.Lab === true; }).catch(() => {});
   await page.reload({ waitUntil: 'load' });
-  await page.click('#feel');
+  if (await page.$eval('body', (b) => b.classList.contains('intro'))) await page.click('#feel');
   await page.waitForSelector('#strip:not(.hidden)', { timeout: 60000 });
   check('mode persists across reload (zen)', true);
   const reopened = await page.$$eval('#dev > details > summary.sec', (ss) => Object.fromEntries(ss.map((s) => [s.textContent, s.parentElement.open])));
@@ -1243,11 +1253,23 @@ try {
     await page2.mouse.click(5, 5);                      // outside, on the backdrop
     check('a click inside a modal keeps it, and one outside closes it', inside && !(await page2.$eval('dialog.stories', (d) => d.open)), JSON.stringify({ inside }));
     await page2.$eval('#play .preset .name', (b) => b.click());   // open again for the pick below
-    await page2.evaluate((label) => [...document.querySelectorAll('dialog.stories .story')].find((b) => b.textContent === label).click(), SHIPS[0].label);
+    const browsing = await page2.evaluate(() => {
+      const d = document.querySelector('dialog.stories');
+      d.querySelector('[data-list="ship:rainbow"]').click();
+      d.querySelector('[data-list="ship:story"]').click();
+      return { open: d.open, active: d.querySelector('.story.on').dataset.list,
+        expanded: [...d.querySelectorAll('[aria-expanded="true"]')].map((b) => b.dataset.list),
+        looks: [...d.querySelectorAll('.story-looks button')].map((b) => b.textContent),
+        selected: document.querySelector('#dev select').value };
+    });
+    check('browsing a playlist expands just that list and keeps the current preset', browsing.open && browsing.active === 'arb:7'
+      && browsing.expanded.join() === STORY && browsing.looks.join() === STORY_LOOKS.join() && browsing.selected === '1', JSON.stringify(browsing));
+    await page2.$eval('dialog.stories .story-looks li:nth-child(2) button', (b) => b.click());
     const back = await sel2();
-    check('a story chosen there is entered, and the dialog closes', !(await page2.$eval('dialog.stories', (d) => d.open)) && (await LISTS.value(page2)) === STORY);
-    check('entering the story lists its looks from the first, and it does not play by itself', back.opts.join() === STORY_LOOKS.join() && back.value === STORY_LOOKS[0]
+    check('choosing a preset closes the dialog and enters its playlist', !(await page2.$eval('dialog.stories', (d) => d.open)) && (await LISTS.value(page2)) === STORY);
+    check('entering the story lands on the chosen look without starting play', back.opts.join() === STORY_LOOKS.join() && back.value === STORY_LOOKS[1]
       && (await playIs(page2, '\u25b6')), JSON.stringify({ n: back.opts.length, v: back.value }));
+    check('the URL names the chosen look during the transition', new URL(page2.url()).hash === '#story/park-1-under-the-trees', page2.url());
     await ctx.close();
   }
 
@@ -1423,7 +1445,7 @@ try {
     const putAfter = (path) => { const i = seen.findLastIndex((c) => c.method === 'PUT' && c.path === path); return { put: seen[i], before: seen[i - 1] }; };
     const moveBox4 = () => dev4(() => { const b = document.querySelector('#dev .arb-move'); return b && !b.hidden ? { text: b.querySelector('.arb-move-text').hidden ? '' : b.querySelector('.arb-move-text').textContent, buttons: [...b.querySelectorAll('button')].filter((x) => !x.hidden).map((x) => x.textContent) } : null; });
     const openDocked4 = async () => {
-      await page4.click('#feel');
+      if (await page4.$eval('body', (b) => b.classList.contains('intro'))) await page4.click('#feel');
       await page4.waitForSelector('#play:not(.hidden), #dev:not(.hidden)', { timeout: 60000 });   // the mode you left is the mode you come back to
       await page4.waitForTimeout(800);
       if (await page4.$eval('#dev', (e) => e.classList.contains('hidden'))) await page4.$eval('#play .depth [data-depth="ws"]', (b) => b.click());   // the docked panel is the workspace's
@@ -1816,7 +1838,7 @@ try {
     const until5 = (pg, fn, arg, ms = 60000) => pg.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
     const landed = (pg, value) => until5(pg, (v) => document.querySelector('#dev select').value === v, value);
 
-    // #arboretum=<id>: saved into your looks, lands directly without "feel", the hash is cleared
+    // #arboretum=<id>: saved into your looks, lands directly without "feel", and the URL names its version
     {
       const dusk = { id: 12, owner: 'ana', name: 'k5 dusk', version: 2, params: PRESETS.memories };
       const { ctx, pg, seen } = await open5('#arboretum=12', healthy((u, json) => (u.pathname === '/api/presets/12' ? json(200, dusk) : json(401, { error: 'sign in' }))));
@@ -1830,7 +1852,7 @@ try {
         intro: document.body.classList.contains('intro'), welcome: getComputedStyle(document.getElementById('welcome')).display,
       }));
       check('#arboretum=12: it asks for preset 12, and without "feel" the dev select reads the imported ★, saved in your looks', there && seen.includes('/api/presets/12') && a.label === '★ k5 dusk' && a.star && a.list === 'local' && !a.intro && a.welcome === 'none', JSON.stringify({ there, ...a }));
-      check('it is a synced copy of #12 v2 by ana, and the hash is cleared', a.origin?.id === 12 && a.origin.version === 2 && a.origin.owner === 'ana' && a.origin.synced === true && a.hash === '', JSON.stringify(a));
+      check('it is a synced copy of #12 v2 by ana, and the URL pins that version', a.origin?.id === 12 && a.origin.version === 2 && a.origin.owner === 'ana' && a.origin.synced === true && a.hash === '#arboretum/12@2', JSON.stringify(a));
       await ctx.close();
     }
     // #arboretum=<id>@<n>&k=<token>: that version, with the token, normalised to the head's shape

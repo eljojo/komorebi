@@ -3,7 +3,7 @@
 // look between them (editor-integration-design §3–§6). No DOM, no storage and no network beyond the `fetch` that `detect`
 // is handed: the state is passed in and handed back (arboretum.js keeps it in localStorage, and the ★ looks beside it).
 // ============================================================================
-import { DEFAULTS, FIDELITY_KEYS, PLAYBACK_KEYS, migrateLegacy } from "../komorebi.js";
+import { DEFAULTS, FIDELITY_KEYS, PARAMS, PLAYBACK_KEYS, migrateLegacy } from "../komorebi.js";
 import * as BUILTINS from "../presets.js";
 
 // ---- where arboretum is on (design §1). The only function here that may reach the network, and only on a
@@ -25,28 +25,69 @@ export async function detect(location, fetchImpl) {
   } catch { return null; }   // unreachable or not JSON: not arboretum
 }
 
-// ---- the links arboretum hands out (design §5) ------------------------------
+// ---- preset permalinks and the links arboretum hands out (design §5) --------
 const TOKEN = /^[A-Za-z0-9_-]+$/;       // arboretum's share tokens are base64url
 const ID = /^[1-9]\d*$/;
+const lookSlug = (name) => encodeURIComponent(name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, ""));
 
 export function parseHash(hash) {
   if (typeof hash !== "string") return null;
-  const [head, ...rest] = hash.replace(/^#/, "").split("&");
-  const [name, value] = head.split("=");
+  const fragment = hash.replace(/^#/, "");
+  const question = fragment.indexOf("?");
+  const path = question < 0 ? fragment : fragment.slice(0, question);
+  if (path === "custom" || /^[^/=]+\//.test(path)) {
+    return parseLookPath(path, new URLSearchParams(question < 0 ? "" : fragment.slice(question + 1)));
+  }
+
+  const fields = new URLSearchParams(fragment);
+  const [name, value] = fields.entries().next().value ?? [];
+  const encoded = name === "params" ? value : fields.get("p");
+  const patch = encoded === null ? null : parseLookPatch(encoded);
+  if (encoded !== null && patch === null) return null;
+  const edits = patch === null ? {} : { patch };
+  if (name === "params") return { snapshot: true, ...edits };
+  if (name === "look") {
+    const wanted = `ship:${fields.get("list")}`;
+    const hasLook = (list) => shipItems(list).some((item) => item.look === value);
+    const list = hasLook(wanted) ? wanted : shipLists().find((item) => hasLook(item.value))?.value;
+    return list && Object.hasOwn(BUILTINS.PRESETS, value) ? { builtin: { list, value }, ...edits } : null;
+  }
   if (name !== "arboretum" && name !== "arboretum-playlist") return null;
-  const [id, n, ...extra] = (value ?? "").split("@");
+  const isPlaylist = name === "arboretum-playlist";
+  const ref = arboretumRef(value, fields.get("k"), isPlaylist);
+  if (!ref) return null;
+  return isPlaylist ? { playlist: ref } : { preset: ref, ...edits };
+}
+
+function parseLookPath(path, query) {
+  const patch = parseLookQuery(query);
+  if (patch === null) return null;
+  if (path === "custom") return { snapshot: true, patch };
+  const [name, slug, ...rest] = path.split("/");
+  if (!slug || rest.length) return null;
+  const edits = query.size ? { patch } : {};
+  if (name === "arboretum") {
+    const preset = arboretumRef(slug, null, false);
+    return preset ? { preset, ...edits } : null;
+  }
+  const list = `ship:${name}`;
+  const item = shipItems(list).find((it) => lookSlug(it.look) === slug);
+  return item && Object.hasOwn(BUILTINS.PRESETS, item.look) ? { builtin: { list, value: item.look }, ...edits } : null;
+}
+
+function arboretumRef(value, k, isPlaylist) {
+  const [id, n, ...extra] = value.split("@");
   if (!ID.test(id) || extra.length) return null;
   const out = { id: Number(id) };
   if (n !== undefined) {
-    if (name === "arboretum-playlist" || !ID.test(n)) return null;
+    if (isPlaylist || !ID.test(n)) return null;
     out.n = Number(n);
   }
-  const k = rest.find((p) => p.startsWith("k="));
-  if (k !== undefined) {
-    if (!TOKEN.test(k.slice(2))) return null;
-    out.k = k.slice(2);
+  if (k !== null) {
+    if (!TOKEN.test(k)) return null;
+    out.k = k;
   }
-  return name === "arboretum" ? { preset: out } : { playlist: out };
+  return out;
 }
 
 // ---- the list a playlist shows and steps (design §3.2, §3.4) ----------------------
@@ -196,6 +237,72 @@ export function stepOn(state, stored, active, value, dir, signedIn = false, list
 const NOT_THE_LOOK = new Set(["show_source", "show_layer", "show_layer_index", "drift_phase", "edge_area", ...PLAYBACK_KEYS]);
 export const LOOK_KEYS = Object.keys(DEFAULTS).filter((k) => !NOT_THE_LOOK.has(k));
 const close = (a, b) => a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 1e-6);   // absolute: a seed is a large integer, a slider step is never under 0.001
+const DIAL_NAMES = { cloud_thickness: "cloud", core_angular_radius_deg: "focus", foliage_density: "density", phenology: "season" };
+const DIAL_KEYS = new Map(Object.entries(DIAL_NAMES).map(([key, name]) => [name, key]));
+
+// The grove allocates from these counts and recurses on the branch depth. Allow the same headroom
+// as arboretum's slider bounds for existing authored looks.
+const GROWTH_COUNTS = new Set(["tree_count", "limb_count", "branch_levels", "branch_children", "growth_years", "leaf_years", "leaves_per_cluster"]);
+function parseLookPatch(encoded) {
+  let raw;
+  try { raw = JSON.parse(encoded); } catch { return null; }
+  return validateLookPatch(raw);
+}
+
+function parseLookQuery(query) {
+  const entries = [];
+  for (const [name, raw] of query) {
+    const key = DIAL_KEYS.get(name) ?? name;
+    let value = raw;
+    if (typeof DEFAULTS[key] !== "string") {
+      try { value = JSON.parse(raw); } catch { return null; }
+    }
+    entries.push([key, value]);
+  }
+  return validateLookPatch(Object.fromEntries(entries));
+}
+
+function validateLookPatch(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.hasOwn(raw, "__proto__")) return null;
+  const patch = migrateLegacy(raw);
+  for (const [key, value] of Object.entries(patch)) {
+    if (!LOOK_KEYS.includes(key)) return null;
+    if (FIDELITY_KEYS.includes(key)) {
+      if (value !== null && (!Number.isFinite(value) || value < 0 || (value === 0 && key !== "bake_resolution"))) return null;
+      continue;
+    }
+    if (typeof value !== typeof DEFAULTS[key] || (typeof value === "number" && !Number.isFinite(value))) return null;
+    if (GROWTH_COUNTS.has(key)) {
+      const { min, max } = PARAMS[key].row;
+      const leeway = (max - min) * 0.25;
+      if (value < Math.max(0, min - leeway) || value > max + leeway) return null;
+    }
+  }
+  return patch;
+}
+
+export function applyLookPatch(base, patch) {
+  const look = { ...base, ...patch };
+  for (const key of FIDELITY_KEYS) if (look[key] === null) delete look[key];
+  return look;
+}
+
+export function lookHash(state, stored, active, value, live) {
+  const entry = fromEntry(state, stored, active, value);
+  const saved = resolve(state, stored, active, value);
+  const origin = entry?.kind === "local" ? state.origin[entry.name] : null;
+  const item = entry?.kind === "cloud" ? entry.item : null;
+  const publicPreset = item?.visibility === "public" && !item.pending ? { id: item.preset_id, version: item.version }
+    : origin?.visibility === "public" && origin.synced ? origin : null;
+  const head = entry?.kind === "builtin" ? `${shipId(active)}/${lookSlug(entry.name)}`
+    : publicPreset ? `arboretum/${publicPreset.id}@${publicPreset.version}` : null;
+  if (!head && ((item && !item.pending) || synced(origin)) && saved && sameLook(live, saved)) return "";
+  const query = new URLSearchParams();
+  for (const key of lookChanges(live, head ? saved : {})) {
+    query.set(DIAL_NAMES[key] ?? key, String(live[key] ?? (FIDELITY_KEYS.includes(key) ? null : DEFAULTS[key])));
+  }
+  return `#${head ?? "custom"}${query.size ? `?${query}` : ""}`;
+}
 
 // Whether two param sets are the same look: equal on every DEFAULTS key but the ones above, numbers within a tolerance.
 // `time_of_day` / `latitude` are not in DEFAULTS: they only write the sun knobs, which are compared.
@@ -236,7 +343,7 @@ export function cachePlaylist(state, api) {
     unavailable: api.unavailable ?? gone,
     items: api.items.filter((i) => !i.unavailable).map((i) => {
       const { preset_id, version, owner, name, dwell_s, crossfade_s, params } = i;
-      return { preset_id, version, owner, name, dwell_s, crossfade_s, ...styleKey(i), params };
+      return { preset_id, version, owner, name, dwell_s, crossfade_s, ...styleKey(i), ...visibilityOf(i), params };
     }),
   };
   return { ...state, playlists: { ...state.playlists, [api.id]: entry } };

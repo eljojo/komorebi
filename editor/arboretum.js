@@ -307,9 +307,9 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
   // one of someone else's is not visible without it).
   const fetchList = (id) => api.playlist(id, { k: getState().playlists[id]?.k ?? undefined });
 
-  // Activating a playlist fetches it fresh; when arboretum cannot be reached the copy kept here plays on, and the look's chip says so.
-  async function activate(list, opts) {
-    if (!on || !/^arb:\d+$/.test(list)) { host.activate(list, opts); return; }
+  // Browsing or activating a playlist fetches it fresh; when arboretum cannot be reached the copy kept here plays on.
+  async function refreshList(list) {
+    if (!on || !/^arb:\d+$/.test(list)) return true;
     const id = list.slice(4);
     try {
       cacheView(await fetchList(id));
@@ -317,9 +317,13 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
     } catch (e) {
       if (e.status === 401) signOut();
       else if (networkDown(e)) offline = true;
-      if (!view().playlists[id]) { if (e.status !== 401) say(e.error); host.sync(); return; }
+      if (!view().playlists[id]) { if (e.status !== 401) say(e.error); host.sync(); return false; }
     }
-    host.activate(list, opts);
+    return true;
+  }
+
+  async function activate(list) {
+    if (await refreshList(list)) host.activate(list);
   }
 
   const askName = async () => ((await askText("New playlist name:", "", { ok: "make" })) || "").trim();   // ask.js: the page's own question, which leaves a fullscreen page fullscreen
@@ -616,7 +620,10 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
       if (link.preset) {
         const { id, n, k } = link.preset;
         const [head, pinned] = await Promise.all([wire.preset(id, { k }), n === undefined ? null : wire.preset(id, { n, k })]);
-        const r = savePreset(getState(), getStored(), pinned ? fromVersion(pinned, head) : head);
+        const preset = pinned ? fromVersion(pinned, head) : { ...head };
+        // A tokenless read without owner metadata could only have returned a public preset.
+        if (head.visibility === undefined && k === undefined && head.owner !== me) preset.visibility = "public";
+        const r = savePreset(getState(), getStored(), preset);
         setState(r.state);
         setStored(r.stored);
         if (signedIn() && head.owner === me) {
@@ -628,7 +635,9 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
         }
         return { value: starValue(r.name) };
       }
-      const got = linkPlaylist(getState(), await wire.playlist(link.playlist.id, { k: link.playlist.k }), link.playlist.k);
+      const list = await wire.playlist(link.playlist.id, { k: link.playlist.k });
+      if (!on) for (const item of list.items) item.visibility ??= "public";   // anonymous playlist reads only return public presets
+      const got = linkPlaylist(getState(), list, link.playlist.k);
       if (got.failed) return { failed: got.failed };
       setState(got.state);
       return { list: got.list, value: got.value, play: true };
@@ -636,7 +645,7 @@ export function mount(host, { loc = globalThis.location, fetchImpl = globalThis.
   }
 
   return {
-    ready, activate, create, saveCloud, remove, open,
+    ready, activate, refreshList, create, saveCloud, remove, open,
     signedIn,
     view,
     lists: (active) => listChoices(view(), { me: signedIn() ? me : null, stored: getStored(), mirror: getMirror(), active }),
